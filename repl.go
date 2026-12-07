@@ -2,10 +2,10 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
 
 	xterm "golang.org/x/term"
@@ -122,19 +122,42 @@ func runRawREPL(ctx *ExecCtx) {
 		}
 	})
 
-	t.History = newTermHistory()
+	history := newTermHistory()
+	t.History = history
 
 	InitScripting(termCtx)
 
-	for {
-		t.SetPrompt(JSPrompt())
+	readLine := func(prompt string) (string, error) {
+		t.SetPrompt(prompt)
 		line, err := t.ReadLine()
 		lastListingLines = 0
-		if err != nil {
-			break
+		return line, err
+	}
+
+	for {
+		line, n, err := readCommand(readLine, JSPrompt())
+		var incomplete *incompleteError
+		switch {
+		case errors.Is(err, term.ErrInterrupt):
+			// Ctrl+C abandons the whole command, however many lines in.
+			history.collapse(n, "")
+			continue
+		case errors.As(err, &incomplete):
+			// Ctrl+D on a continuation line: like bash, report it and
+			// discard the command rather than exiting.
+			fmt.Fprintln(t, incomplete)
+			history.collapse(n, "")
+			continue
+		case err != nil:
+			return
+		}
+		if n > 1 {
+			// Up-arrow should recall the command as a whole, as it is
+			// saved to the history file, not its separate lines.
+			history.collapse(n, line)
 		}
 
-		if line = strings.TrimSpace(line); line != "" {
+		if line != "" {
 			execLine(line, termCtx)
 		}
 	}
@@ -143,16 +166,26 @@ func runRawREPL(ctx *ExecCtx) {
 func runScannerREPL(ctx *ExecCtx) {
 	InitScripting(ctx)
 	scanner := bufio.NewScanner(ctx.In)
-	for {
-		fmt.Fprint(ctx.Out, JSPrompt())
+	readLine := func(prompt string) (string, error) {
+		fmt.Fprint(ctx.Out, prompt)
 		if !scanner.Scan() {
-			break
+			return "", io.EOF
+		}
+		return scanner.Text(), nil
+	}
+	for {
+		line, _, err := readCommand(readLine, JSPrompt())
+		if err != nil {
+			var incomplete *incompleteError
+			if errors.As(err, &incomplete) {
+				fmt.Fprintln(ctx.ErrOut, incomplete)
+			}
+			return
 		}
 
-		if line := strings.TrimSpace(scanner.Text()); line != "" {
+		if line != "" {
 			execLine(line, ctx)
 		}
-
 	}
 }
 

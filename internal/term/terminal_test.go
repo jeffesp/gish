@@ -41,25 +41,64 @@ func TestCtrlCAbortsLineWithoutEOF(t *testing.T) {
 
 	sendAsync(in, "echo hi\x03echo bye\r")
 	line, err := tm.ReadLine()
-	if err != nil {
-		t.Fatalf("ReadLine returned err=%v, want nil (Ctrl+C must not EOF)", err)
+	if err != ErrInterrupt {
+		t.Fatalf("ReadLine = (%q, %v), want ErrInterrupt (Ctrl+C must not EOF)", line, err)
 	}
-	if line != "echo bye" {
-		t.Fatalf("line = %q, want %q", line, "echo bye")
+	if line != "" {
+		t.Fatalf("line = %q, want empty (the partial line is discarded)", line)
 	}
 	if !strings.Contains(out.String(), "^C") {
 		t.Errorf("output %q does not contain the ^C echo", out.String())
 	}
 
+	// The bytes after the ^C stay buffered for the next ReadLine.
+	//
 	// Regression: Ctrl+C used to return "", io.EOF directly from
 	// readLine's decode loop, skipping the bookkeeping that advances
 	// t.remainder past the consumed byte. That left the stale byte in
 	// the buffer, so the very next ReadLine replayed it and returned
-	// io.EOF again, forever. Confirm a second call works normally.
+	// io.EOF again, forever. Confirm the following calls work normally.
+	line, err = tm.ReadLine()
+	if err != nil || line != "echo bye" {
+		t.Fatalf("second ReadLine = (%q, %v), want (%q, nil)", line, err, "echo bye")
+	}
 	sendAsync(in, "ok\r")
-	line2, err2 := tm.ReadLine()
-	if err2 != nil || line2 != "ok" {
-		t.Fatalf("second ReadLine = (%q, %v), want (%q, nil)", line2, err2, "ok")
+	line, err = tm.ReadLine()
+	if err != nil || line != "ok" {
+		t.Fatalf("third ReadLine = (%q, %v), want (%q, nil)", line, err, "ok")
+	}
+}
+
+func TestCtrlCIsNotAddedToHistory(t *testing.T) {
+	tm, in, _ := newTestTerminal("p> ")
+
+	sendAsync(in, "first\rabandoned\x03")
+	if line, err := tm.ReadLine(); err != nil || line != "first" {
+		t.Fatalf("ReadLine = (%q, %v), want (%q, nil)", line, err, "first")
+	}
+	if _, err := tm.ReadLine(); err != ErrInterrupt {
+		t.Fatalf("err = %v, want ErrInterrupt", err)
+	}
+	if n := tm.History.Len(); n != 1 || tm.History.At(0) != "first" {
+		t.Fatalf("history has %d entries (latest %q), want just %q", n, tm.History.At(0), "first")
+	}
+}
+
+func TestEmbeddedNewlineIsDrawnAsGlyph(t *testing.T) {
+	tm, in, out := newTestTerminal("p> ")
+	tm.History.Add("echo 'a\nb'")
+
+	// Up recalls the multi-line entry; Enter submits it unchanged.
+	sendAsync(in, "\x1b[A\r")
+	line, err := tm.ReadLine()
+	if err != nil || line != "echo 'a\nb'" {
+		t.Fatalf("ReadLine = (%q, %v), want (%q, nil)", line, err, "echo 'a\nb'")
+	}
+	if !strings.Contains(out.String(), "echo 'a↵b'") {
+		t.Errorf("output %q does not draw the newline as ↵", out.String())
+	}
+	if strings.Contains(out.String(), "a\nb") {
+		t.Errorf("output %q writes a raw newline inside the line", out.String())
 	}
 }
 

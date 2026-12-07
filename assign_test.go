@@ -91,6 +91,7 @@ func TestParseTokensAssignments(t *testing.T) {
 
 func TestExecLineAssignments(t *testing.T) {
 	requiresSh(t)
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	t.Setenv("GISH_ASSIGN_B", "bee")
 	os.Unsetenv("GISH_ASSIGN_A")
@@ -142,6 +143,7 @@ func TestExecLineAssignments(t *testing.T) {
 }
 
 func TestExecLineAssignmentBuiltinTemporary(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	t.Setenv("GISH_ASSIGN_C", "orig")
 	var buf bytes.Buffer
@@ -156,6 +158,7 @@ func TestExecLineAssignmentBuiltinTemporary(t *testing.T) {
 }
 
 func TestExecLineAssignmentOnly(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	defer os.Unsetenv("GISH_ASSIGN_D")
 	defer os.Unsetenv("GISH_ASSIGN_E")
@@ -184,6 +187,7 @@ func TestExecLineAssignmentOnly(t *testing.T) {
 
 func TestExecLineAssignmentPathLookup(t *testing.T) {
 	requiresSh(t)
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	dir := t.TempDir()
 	script := filepath.Join(dir, "gish-path-probe")
@@ -266,6 +270,7 @@ func TestBuiltinExport(t *testing.T) {
 }
 
 func TestExecLineExport(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	defer os.Unsetenv("GISH_EXPORT_D")
 	defer os.Unsetenv("GISH_EXPORT_E")

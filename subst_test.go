@@ -128,6 +128,7 @@ func TestTokenizeNewlines(t *testing.T) {
 }
 
 func TestExecLineSubst(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	t.Setenv("GISH_SUBST_VAR", "value")
 	setAlias("gishsubalias", "echo aliased")
@@ -181,6 +182,7 @@ func TestExecLineSubst(t *testing.T) {
 }
 
 func TestExecLineSubstNoGlob(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	t.Chdir(t.TempDir())
 	os.WriteFile("a.go", nil, 0o644)
@@ -193,6 +195,7 @@ func TestExecLineSubstNoGlob(t *testing.T) {
 }
 
 func TestExecLineSubstSeesEarlierItems(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	t.Chdir(t.TempDir())
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
@@ -203,6 +206,7 @@ func TestExecLineSubstSeesEarlierItems(t *testing.T) {
 }
 
 func TestExecLineSubstIsolated(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	t.Chdir(t.TempDir())
 	before, _ := os.Getwd()
@@ -223,6 +227,7 @@ func TestExecLineSubstIsolated(t *testing.T) {
 
 func TestExecLineSubstStderr(t *testing.T) {
 	requiresSh(t)
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	out, errOut := runLine(t, `echo $(sh -c 'echo err >&2; echo out')`)
 	if out != "out\n" || !strings.Contains(errOut, "err") {
@@ -231,6 +236,7 @@ func TestExecLineSubstStderr(t *testing.T) {
 }
 
 func TestExecLineSubstExitStatus(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	cases := []struct {
 		line string
@@ -265,6 +271,7 @@ func TestExecLineSubstExitStatus(t *testing.T) {
 }
 
 func TestExecLineSubstErrors(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	cases := []struct {
 		line    string
@@ -283,6 +290,7 @@ func TestExecLineSubstErrors(t *testing.T) {
 }
 
 func TestExecLineSubstRecursionLimit(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	setAlias("gishsubloop", "echo $(gishsubloop)")
 	defer unsetAlias("gishsubloop")

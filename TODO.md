@@ -27,9 +27,9 @@ Completion also no longer guesses the cursor's screen column from `completionPro
 
 Still open: arrows, Home/End, Delete, and Alt+Left/Right are already decoded by `bytesToKey` (and were before the fork). What's actually still unhandled — PageUp/PageDown/Insert (`\x1b[5~`/`\x1b[6~`/`\x1b[2~`) and function keys — fall through to the generic ending-byte scan and collapse to `keyUnknown`. Straightforward to add now that we own the file — just not needed yet.
 
-### Tests mutate global state without cleanup guards
+### ~~Tests mutate global state without cleanup guards~~ — resolved
 
-scripting_test.go — Tests call `InitScripting` which replaces the global `jsVM`, `promptFn`, and mutates the `Builtins` map. Tests clean up individual registered builtins but don't restore the original VM/prompt state. This makes `t.Parallel()` unsafe and means test ordering can matter.
+`isolateGlobals` (main_test.go) snapshots aliases, `Builtins`, the JS runtime (`jsVM`, `promptFn`, completers, the module cache), history settings, the last exit code, the environment and the cwd, and restores them in `t.Cleanup`. `initTestVM`, `runConsole` and every test that runs shell lines call it, and `TestMain` points `GISH_CONFIG_DIR` at a temp dir so the user's own init.js is never loaded. `go test -count=N` and `-shuffle=on` now pass (previously `TestScriptedCompletionFollowsAlias`'s `gish.alias` calls leaked into the second run of `TestCommandCandidates`). The state is still process-global, so `t.Parallel()` remains unsafe for these tests.
 
 ## Missing Features (acknowledged in README/plans)
 

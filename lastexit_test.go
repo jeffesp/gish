@@ -7,6 +7,7 @@ import (
 )
 
 func TestRecordExitCode(t *testing.T) {
+	isolateGlobals(t)
 	recordExitCode(3)
 	if lastExitCode != 3 {
 		t.Errorf("lastExitCode = %d, want 3", lastExitCode)
@@ -25,6 +26,7 @@ func TestRecordExitCode(t *testing.T) {
 }
 
 func TestExpandDollarQuestion(t *testing.T) {
+	isolateGlobals(t)
 	recordExitCode(42)
 
 	cases := []struct {
@@ -49,6 +51,7 @@ func TestExpandDollarQuestion(t *testing.T) {
 }
 
 func TestExecLineUpdatesDollarQuestion(t *testing.T) {
+	isolateGlobals(t)
 	out := &strings.Builder{}
 	ctx := &ExecCtx{
 		In:     strings.NewReader(""),

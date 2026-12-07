@@ -93,6 +93,7 @@ func TestExpandTokens(t *testing.T) {
 		{"escaped embedded var stays literal", Token{Kind: TokenWord, Value: "say$GISH_EXP_TEST", Escapes: []int{3}}, "say$GISH_EXP_TEST"},
 		{"partial escape leaves rest expandable", Token{Kind: TokenWord, Value: "a$X$GISH_EXP_TEST", Escapes: []int{1}}, "a$Xhello"},
 		{"escaped dollar in double quotes", Token{Kind: TokenDoubleQuoted, Value: "$GISH_EXP_TEST", Escapes: []int{0}}, "$GISH_EXP_TEST"},
+		{"assignment value", Token{Kind: TokenAssign, Value: "X=$GISH_EXP_TEST"}, "X=hello"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -101,6 +102,47 @@ func TestExpandTokens(t *testing.T) {
 				t.Errorf("expandToken(%v): got %q want %q", c.input, got.Value, c.want)
 			}
 		})
+	}
+}
+
+// Escape offsets follow their bytes through variable expansion, so an
+// escaped glob character still blocks globbing afterwards.
+func TestExpandTokenKeepsEscapes(t *testing.T) {
+	t.Setenv("GISH_EXP_TEST", "hello")
+	cases := []struct {
+		in          Token
+		wantValue   string
+		wantEscapes []int
+	}{
+		{Token{Kind: TokenWord, Value: "$GISH_EXP_TEST*", Escapes: []int{14}}, "hello*", []int{5}},
+		{Token{Kind: TokenWord, Value: "*$GISH_EXP_TEST", Escapes: []int{0}}, "*hello", []int{0}},
+		{Token{Kind: TokenWord, Value: "a$b", Escapes: []int{1}}, "a$b", []int{1}},
+		{Token{Kind: TokenWord, Value: "${GISH_EXP_TEST}x$y", Escapes: []int{17}}, "hellox$y", []int{6}},
+	}
+	for _, c := range cases {
+		got := expandToken(c.in)
+		if got.Value != c.wantValue || !slices.Equal(got.Escapes, c.wantEscapes) {
+			t.Errorf("expandToken(%+v) = %q %v, want %q %v", c.in, got.Value, got.Escapes, c.wantValue, c.wantEscapes)
+		}
+	}
+}
+
+func TestExecLineEscapedGlob(t *testing.T) {
+	historyFile = t.TempDir() + "/h"
+	t.Chdir(t.TempDir())
+	t.Setenv("GISH_GLOB_VAR", "f")
+	os.WriteFile("fa", nil, 0o644)
+	cases := []struct{ line, want string }{
+		{`echo f\*`, "f*\n"},
+		{`echo $GISH_GLOB_VAR\*`, "f*\n"},
+		{`echo 'f'*`, "f*\n"},
+		{`echo f*`, "fa\n"},
+		{`echo $GISH_GLOB_VAR*`, "fa\n"},
+	}
+	for _, c := range cases {
+		if out, _ := runLine(t, c.line); out != c.want {
+			t.Errorf("execLine(%q) = %q, want %q", c.line, out, c.want)
+		}
 	}
 }
 
@@ -162,6 +204,12 @@ func TestTokenizeEscapes(t *testing.T) {
 		{"\"a\\nb\"", []Token{{Kind: TokenDoubleQuoted, Value: "a\\nb"}}},
 		{"a\\", []Token{{Kind: TokenWord, Value: "a\\"}}},
 		{"a\\ b|c", []Token{{Kind: TokenWord, Value: "a b", Escapes: []int{1}}, {Kind: TokenPipe, Value: "|"}, {Kind: TokenWord, Value: "c"}}},
+		// Single-quoted text inside a mixed word stays literal.
+		{"'$a'b", []Token{{Kind: TokenWord, Value: "$ab", Escapes: []int{0, 1}}}},
+		{"a'$b'c", []Token{{Kind: TokenWord, Value: "a$bc", Escapes: []int{1, 2}}}},
+		{`"x"'$y'`, []Token{{Kind: TokenWord, Value: "x$y", Escapes: []int{1, 2}}}},
+		{`'a'\b`, []Token{{Kind: TokenWord, Value: "ab", Escapes: []int{0, 1}}}},
+		{`a"$b"`, []Token{{Kind: TokenWord, Value: "a$b"}}},
 	}
 	for _, c := range cases {
 		toks, err := tokenize(c.input)

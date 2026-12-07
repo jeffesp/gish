@@ -49,6 +49,12 @@ A failing prompt function is now reported once per distinct error even when `GIS
 
 `;`, `&&` and `||` split a line into pipelines (list.go). Each pipeline is expanded just before it runs, so `$?`, `cd` and globs see the effect of the items before it. Not supported: grouping with `( )` or `{ }`, and `!` negation.
 
+### ~~No command substitution or `VAR=value cmd`~~ — resolved
+
+`$(...)` is recorded by the tokenizer (`Token.Substs`) and run by `expandSubsts` (subst.go) as the first expansion pass of each item, through the same `runList` as prompt lines. Leading `NAME=value` words become `TokenAssign` and end up in `Command.Env`; `export` is a builtin. Not supported: backticks, `$((...))`, `<(...)`, `~` in assignment values. Substitutions run in-process rather than in a forked subshell: cwd and environment are restored afterwards, but JS state and aliases are not.
+
+Along the way, escape offsets now survive variable expansion (`expandValue` returns them), so `f\*` and `$X\*` no longer glob, and single-quoted text inside a mixed word (`a'$b'`) stays literal.
+
 ### expandHistory re-reads the history file on every invocation
 
 history.go:169-193 — Every `!!` or `!prefix` calls `loadHistory()`, which opens and parses the entire history file. For a long-running session with large history, this is needlessly expensive. The in-memory `termHistory` exists but isn't used for expansion.

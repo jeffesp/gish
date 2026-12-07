@@ -6,6 +6,9 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -19,6 +22,118 @@ type Command struct {
 	Tokens    []Token
 	Line      string
 	Redirects []Redirect
+	// Env holds the command's NAME=value prefix assignments. A command
+	// with Env but no Tokens is an assignment-only line.
+	Env []string
+}
+
+// newCommand builds a Command from one pipeline stage's tokens, moving its
+// leading prefix assignments into Env.
+func newCommand(tokens []Token, line string) *Command {
+	c := &Command{Line: line}
+	i := 0
+	for ; i < len(tokens) && tokens[i].Kind == TokenAssign; i++ {
+		c.Env = append(c.Env, tokens[i].Value)
+	}
+	c.Tokens = tokens[i:]
+	return c
+}
+
+// setEnv sets each NAME=value of env in the process environment.
+func setEnv(env []string) error {
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		if err := os.Setenv(k, v); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// applyEnv sets env in the process environment and returns a function that
+// puts back the values it replaced. Builtins and JS commands, which run
+// inside gish, see prefix assignments this way.
+func applyEnv(env []string) func() {
+	type saved struct {
+		key, val string
+		ok       bool
+	}
+	var prev []saved
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		old, ok := os.LookupEnv(k)
+		prev = append(prev, saved{k, old, ok})
+		os.Setenv(k, v) //nolint:errcheck
+	}
+	return func() {
+		for i := len(prev) - 1; i >= 0; i-- {
+			if prev[i].ok {
+				os.Setenv(prev[i].key, prev[i].val) //nolint:errcheck
+			} else {
+				os.Unsetenv(prev[i].key) //nolint:errcheck
+			}
+		}
+	}
+}
+
+// envValue returns the last value env gives key.
+func envValue(env []string, key string) (string, bool) {
+	for i := len(env) - 1; i >= 0; i-- {
+		if k, v, _ := strings.Cut(env[i], "="); k == key {
+			return v, true
+		}
+	}
+	return "", false
+}
+
+// lookPathIn finds name in the directories of path, like exec.LookPath does
+// with $PATH. Relative directories are skipped, as exec.LookPath refuses
+// matches in them.
+func lookPathIn(name, path string) (string, error) {
+	if strings.ContainsAny(name, `/\`) {
+		return name, nil
+	}
+	for _, dir := range filepath.SplitList(path) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if p, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
+			return p, nil
+		}
+	}
+	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
+}
+
+// externalCmd creates the exec.Cmd for an external command. With prefix
+// assignments (or a pipeline's environment snapshot in ctx.Environ) it
+// gets an explicit environment, and a PATH among the assignments is used
+// to find the program.
+func (c *Command) externalCmd(ctx *ExecCtx) (*exec.Cmd, error) {
+	args := tokenValues(c.Args())
+	if len(c.Env) == 0 && ctx.Environ == nil {
+		return exec.Command(c.Name(), args...), nil
+	}
+	base := ctx.Environ
+	if base == nil {
+		base = os.Environ()
+	}
+	// exec uses the last value of a duplicated key, so the assignments
+	// override the inherited values.
+	env := append(slices.Clone(base), c.Env...)
+	name := c.Name()
+	if path, ok := envValue(c.Env, "PATH"); ok {
+		bin, err := lookPathIn(name, path)
+		if err != nil {
+			return nil, err
+		}
+		cmd := exec.Command(bin, args...)
+		cmd.Args[0] = name
+		cmd.Env = env
+		return cmd, nil
+	}
+	cmd := exec.Command(name, args...)
+	cmd.Env = env
+	return cmd, nil
 }
 
 func (cmd *Command) Args() []Token {
@@ -55,13 +170,22 @@ func (c *Command) Start(ctx *ExecCtx) (wait func() error, kill func()) {
 }
 
 func (c *Command) start(ctx *ExecCtx) (wait func() error, kill func()) {
+	if len(c.Tokens) == 0 {
+		// Assignments alone in a pipeline stage affect nothing, as in
+		// bash, where each stage runs in a subshell.
+		return func() error { return nil }, func() {}
+	}
 	if fn, ok := Builtins[c.Name()]; ok {
+		// Pipeline.Exec has applied this stage's assignments.
 		done := make(chan error, 1)
 		go func() { done <- fn(c, ctx) }()
 		return func() error { return <-done }, func() {}
 	}
 
-	cmd := exec.Command(c.Name(), tokenValues(c.Args())...)
+	cmd, err := c.externalCmd(ctx)
+	if err != nil {
+		return func() error { return err }, func() {}
+	}
 	leader := ctx.Pgid != nil && *ctx.Pgid == 0
 	if ctx.Pgid != nil {
 		var tty *os.File
@@ -131,7 +255,14 @@ func (c *Command) Exec(ctx *ExecCtx) error {
 		return err
 	}
 	defer closeFiles()
+	if len(c.Tokens) == 0 {
+		// An assignment-only line sets the variables in the shell. gish
+		// has no unexported variables, so they are exported, like set.
+		return setEnv(c.Env)
+	}
 	if fn, ok := Builtins[c.Name()]; ok {
+		restore := applyEnv(c.Env)
+		defer restore()
 		return fn(c, ctx)
 	}
 	if ctx.RestoreTerm != nil {
@@ -227,6 +358,20 @@ func (p *Pipeline) Exec(ctx *ExecCtx) error {
 		}
 	}()
 
+	// Builtin stages run inside gish, so their prefix assignments go into
+	// the process environment for the whole pipeline. External stages
+	// then start from a snapshot taken before that, plus their own.
+	var environ []string
+	for _, c := range p.Stages {
+		if _, ok := Builtins[c.Name()]; ok && len(c.Env) > 0 {
+			if environ == nil {
+				environ = os.Environ()
+			}
+			restore := applyEnv(c.Env)
+			defer restore()
+		}
+	}
+
 	stages := make([]pipelineStage, len(p.Stages))
 	var (
 		mu     sync.Mutex
@@ -240,10 +385,11 @@ func (p *Pipeline) Exec(ctx *ExecCtx) error {
 	var prevPR *os.File // read end of the previous pipe — this stage's stdin
 	for i, cmd := range p.Stages {
 		localCtx := &ExecCtx{
-			In:     nextIn,
-			ErrOut: sysErrOut,
-			Pgid:   &pgid,
-			TTY:    tty,
+			In:      nextIn,
+			ErrOut:  sysErrOut,
+			Pgid:    &pgid,
+			TTY:     tty,
+			Environ: environ,
 			// A stopped stage gets its whole group killed, which makes
 			// its siblings die too. Mark them as collateral first so
 			// they can't report "killed" ahead of the stop itself, and

@@ -15,6 +15,7 @@ package term
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"runtime"
@@ -122,6 +123,9 @@ type Terminal struct {
 	cursorX, cursorY int
 	// maxLine is the greatest value of cursorY so far.
 	maxLine int
+	// interrupted is set by Ctrl+C so readLine returns ErrInterrupt
+	// instead of the (discarded) line.
+	interrupted bool
 
 	termWidth, termHeight int
 
@@ -404,7 +408,7 @@ const maxLineLength = 4096
 func (t *Terminal) setLine(newLine []rune, newPos int) {
 	if t.echo {
 		t.moveCursorToPos(0)
-		t.writeLine(newLine)
+		t.writeLine(displayRunes(newLine))
 		for i := len(newLine); i < len(t.line); i++ {
 			t.writeLine(space)
 		}
@@ -451,7 +455,7 @@ func (t *Terminal) eraseNPreviousChars(n int) {
 	copy(t.line[t.pos:], t.line[n+t.pos:])
 	t.line = t.line[:len(t.line)-n]
 	if t.echo {
-		t.writeLine(t.line[t.pos:])
+		t.writeLine(displayRunes(t.line[t.pos:]))
 		for i := 0; i < n; i++ {
 			t.queue(space)
 		}
@@ -533,6 +537,29 @@ func (t *Terminal) countToRightAlnum() int {
 		pos++
 	}
 	return pos - t.pos
+}
+
+// newlineGlyph is drawn in place of a newline embedded in the line being
+// edited (e.g. a multi-line command recalled from history), so the line
+// still occupies exactly one cell per rune and the cursor math holds.
+const newlineGlyph = '↵'
+
+// displayRunes returns line with embedded newlines replaced by
+// newlineGlyph for drawing. The line itself keeps the real newlines.
+func displayRunes(line []rune) []rune {
+	for i, r := range line {
+		if r == '\n' {
+			out := make([]rune, len(line))
+			copy(out, line)
+			for j := i; j < len(out); j++ {
+				if out[j] == '\n' {
+					out[j] = newlineGlyph
+				}
+			}
+			return out
+		}
+	}
+	return line
 }
 
 // visualLength returns the number of visible glyphs in s.
@@ -714,18 +741,20 @@ func (t *Terminal) handleKey(key rune) (line string, ok bool) {
 		}
 		if t.echo {
 			t.moveCursorToPos(swap - 1)
-			t.writeLine(t.line[swap-1:])
+			t.writeLine(displayRunes(t.line[swap-1:]))
 			t.moveCursorToPos(t.pos)
 		}
 	case keyCtrlC:
-		// Abort the current line: echo "^C", start a fresh line, and
-		// reprint the prompt — the usual shell SIGINT behavior of
-		// abandoning the line rather than exiting. Unlike keyCtrlD (an
-		// empty line's EOF, handled in readLine), this deliberately
-		// doesn't return from readLine at all: an early return there
-		// used to skip past readLine's remainder bookkeeping and
-		// permanently wedge the next ReadLine call on the same stale
-		// byte. Handling it here, like any other key, avoids that.
+		// Abort the current line: echo "^C" and start a fresh line —
+		// the usual shell SIGINT behavior of abandoning the line rather
+		// than exiting. ReadLine then returns ErrInterrupt so the caller
+		// can also abandon anything it was accumulating (a multi-line
+		// command) and reprint its own prompt. Unlike keyCtrlD (an
+		// empty line's EOF, handled in readLine), the return goes
+		// through readLine's normal line-done path: an early return
+		// from its decode loop used to skip the remainder bookkeeping
+		// and permanently wedge the next ReadLine call on the same
+		// stale byte.
 		t.moveCursorToPos(len(t.line))
 		t.queue([]rune("^C\r\n"))
 		t.line = t.line[:0]
@@ -733,8 +762,8 @@ func (t *Terminal) handleKey(key rune) (line string, ok bool) {
 		t.cursorX = 0
 		t.cursorY = 0
 		t.maxLine = 0
-		t.queue(t.prompt)
-		t.advanceCursor(visualLength(t.prompt))
+		t.interrupted = true
+		ok = true
 	case keyClearScreen:
 		// Erases the screen and moves the cursor to the home position.
 		t.queue([]rune("\x1b[2J\x1b[H"))
@@ -779,7 +808,7 @@ func (t *Terminal) addKeyToLine(key rune) {
 	copy(t.line[t.pos+1:], t.line[t.pos:])
 	t.line[t.pos] = key
 	if t.echo {
-		t.writeLine(t.line[t.pos:])
+		t.writeLine(displayRunes(t.line[t.pos:]))
 	}
 	t.pos++
 	t.moveCursorToPos(t.pos)
@@ -860,7 +889,7 @@ func (t *Terminal) Write(buf []byte) (n int, err error) {
 
 	t.writeLine(t.prompt)
 	if t.echo {
-		t.writeLine(t.line)
+		t.writeLine(displayRunes(t.line))
 	}
 
 	t.moveCursorToPos(t.pos)
@@ -964,6 +993,11 @@ func (t *Terminal) readLine() (line string, err error) {
 		t.c.Write(t.outBuf)
 		t.outBuf = t.outBuf[:0]
 		if lineOk {
+			if t.interrupted {
+				t.interrupted = false
+				t.historyIndex = -1
+				return "", ErrInterrupt
+			}
 			if t.echo {
 				t.historyIndex = -1
 				t.historyAdd(line)
@@ -1051,7 +1085,7 @@ func (t *Terminal) clearAndRepaintLinePlusNPrevious(numPrevLines int) {
 
 	t.queue(t.prompt)
 	t.advanceCursor(visualLength(t.prompt))
-	t.writeLine(t.line)
+	t.writeLine(displayRunes(t.line))
 	t.moveCursorToPos(t.pos)
 }
 
@@ -1113,6 +1147,11 @@ type pasteIndicatorError struct{}
 func (pasteIndicatorError) Error() string {
 	return "terminal: ErrPasteIndicator not correctly handled"
 }
+
+// ErrInterrupt is returned from ReadLine (and ReadPassword) when the user
+// presses Ctrl+C. The partial line has already been discarded and "^C"
+// echoed; the cursor is at the start of a fresh line.
+var ErrInterrupt = errors.New("terminal: interrupted")
 
 // ErrPasteIndicator may be returned from ReadLine as the error, in addition
 // to valid line data. It indicates that bracketed paste mode is enabled and

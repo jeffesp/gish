@@ -98,6 +98,7 @@ func (b *syncBuffer) String() string {
 
 func TestExecLineLists(t *testing.T) {
 	t.Setenv("GISH_HISTORY_FILE", t.TempDir()+"/h")
+	isolateGlobals(t)
 	historyFile = t.TempDir() + "/h"
 	cases := []struct {
 		line string
@@ -127,6 +128,7 @@ func TestExecLineLists(t *testing.T) {
 }
 
 func TestExecLineListSequencesState(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = t.TempDir() + "/h"
 	t.Chdir(t.TempDir()) // restores the working directory when the test ends
 	dir, _ := filepath.EvalSymlinks(t.TempDir())
@@ -139,6 +141,7 @@ func TestExecLineListSequencesState(t *testing.T) {
 }
 
 func TestExecLineListSyntaxErrorRunsNothing(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = t.TempDir() + "/h"
 	out, errOut := runLine(t, "echo a && && echo b")
 	if out != "" || !strings.Contains(errOut, "syntax error") {
@@ -147,6 +150,7 @@ func TestExecLineListSyntaxErrorRunsNothing(t *testing.T) {
 }
 
 func TestExecLineBackgroundRefused(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	out, errOut := runLine(t, "echo hi &")
 	if out != "" || !strings.Contains(errOut, "background jobs") {
@@ -155,6 +159,7 @@ func TestExecLineBackgroundRefused(t *testing.T) {
 }
 
 func TestAliasBodyWithListOperators(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	setAlias("gishtwice", "echo one && echo two")
 	setAlias("gishq", "echo q")

@@ -83,6 +83,7 @@ func TestExtractRedirects(t *testing.T) {
 }
 
 func TestExecLineRedirects(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	dir := t.TempDir()
 	f := filepath.Join(dir, "out.txt")
@@ -140,6 +141,7 @@ func TestExecLineRedirects(t *testing.T) {
 }
 
 func TestExecLineRedirectsInPipelines(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	dir := t.TempDir()
 	f := filepath.Join(dir, "o")
@@ -171,6 +173,7 @@ func TestExecLineRedirectsInPipelines(t *testing.T) {
 }
 
 func TestExecLineRedirectErrors(t *testing.T) {
+	isolateGlobals(t)
 	historyFile = filepath.Join(t.TempDir(), "h")
 	out, errOut := runLine(t, "echo hi >")
 	if out != "" || !strings.Contains(errOut, "needs a file name") {

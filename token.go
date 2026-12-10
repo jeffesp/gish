@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/user"
@@ -23,6 +24,7 @@ const (
 	TokenAnd                           // literal double amp: &&
 	TokenOr                            // literal double pipe: ||
 	TokenRedirect                      // redirection operator; Value is the canonical form (>, >>, 2>, 2>>, &>, &>>, <)
+	TokenAssign                        // NAME=value before a command, or alone; Value is the whole word
 )
 
 // Token is a single lexical unit of a command line.
@@ -31,11 +33,28 @@ const (
 // backslash-escaped in the input. The tokenizer strips the backslashes but
 // records the positions, so later expansion passes leave those bytes
 // literal (a \$HOME is not a variable reference).
+//
+// Substs lists the $(...) command substitutions in Value, in order. Value
+// keeps their source text until expandSubsts replaces it with their output.
 type Token struct {
 	Kind    TokenKind
 	Value   string
 	Escapes []int
+	Substs  []CmdSubst
 }
+
+// CmdSubst is one $(...) in a token. Value[Start:End] is the whole "$(...)"
+// text and Cmd the command line between the parentheses. Quoted is true if
+// it appeared inside double quotes (or is otherwise exempt from splitting),
+// so its output stays one word.
+type CmdSubst struct {
+	Start, End int
+	Cmd        string
+	Quoted     bool
+}
+
+// errUnclosedSubst is returned by tokenize for a $( without its ).
+var errUnclosedSubst = errors.New("unclosed command substitution")
 
 // homeDir returns the current user's home directory: $HOME, falling back
 // to the OS's idea of it (Windows and some minimal environments don't set
@@ -108,8 +127,9 @@ func expandTildes(tokens []Token) []Token {
 }
 
 func expandToken(t Token) Token {
-	if t.Kind == TokenWord || t.Kind == TokenDoubleQuoted {
-		return Token{Kind: t.Kind, Value: expandValue(t.Value, t.Escapes)}
+	if t.Kind == TokenWord || t.Kind == TokenDoubleQuoted || t.Kind == TokenAssign {
+		value, escapes := expandValue(t.Value, t.Escapes)
+		return Token{Kind: t.Kind, Value: value, Escapes: escapes}
 	}
 	return t
 }
@@ -126,13 +146,15 @@ func expandVar(key string) string {
 
 // expandValue expands $var and ${var} references in value, mirroring
 // os.Expand, except that bytes at positions in escapes are left literal:
-// a backslash-escaped $ does not begin a variable reference.
+// a backslash-escaped $ does not begin a variable reference. It returns
+// the escape offsets moved to where those bytes are in the result, so
+// later passes (globbing) still see them.
 //
 // Tokens without escapes go through os.Expand directly, so behavior is
 // byte-for-byte the standard library's for all unescaped input.
-func expandValue(value string, escapes []int) string {
+func expandValue(value string, escapes []int) (string, []int) {
 	if len(escapes) == 0 {
-		return os.Expand(value, expandVar)
+		return os.Expand(value, expandVar), nil
 	}
 	mask := make([]bool, len(value))
 	for _, e := range escapes {
@@ -142,13 +164,23 @@ func expandValue(value string, escapes []int) string {
 	}
 
 	var buf []byte
+	var outEscapes []int
+	// copyLiteral appends value[from:to], which holds no expansion.
+	copyLiteral := func(from, to int) {
+		for k := from; k < to; k++ {
+			if mask[k] {
+				outEscapes = append(outEscapes, len(buf))
+			}
+			buf = append(buf, value[k])
+		}
+	}
 	i := 0
 	for j := 0; j < len(value); j++ {
 		if value[j] == '$' && !mask[j] && j+1 < len(value) {
 			if buf == nil {
 				buf = make([]byte, 0, 2*len(value))
 			}
-			buf = append(buf, value[i:j]...)
+			copyLiteral(i, j)
 			name, w := shellName(value[j+1:])
 			if name == "" && w > 0 {
 				// Invalid syntax (e.g. a dangling ${): eat the
@@ -164,9 +196,10 @@ func expandValue(value string, escapes []int) string {
 		}
 	}
 	if buf == nil {
-		return value
+		return value, escapes
 	}
-	return string(buf) + value[i:]
+	copyLiteral(i, len(value))
+	return string(buf), outEscapes
 }
 
 // shellName returns the variable name beginning at s and the number of
@@ -256,19 +289,49 @@ func tokenize(line string) ([]Token, error) {
 	var tokens []Token
 	var cur strings.Builder
 	var escapes []int
+	var substs []CmdSubst
 	inQuote := false
 	quoteChar := byte(0)
 	curKind := TokenWord
+	firstQuote := -1 // offset in cur where the word's first quote opened
 
 	// emit appends the token being built and resets the builder.
 	// escapes is reassigned rather than reset in place so the slice
 	// stored in the emitted token isn't aliased by later appends.
 	emit := func() {
 		if cur.Len() > 0 {
-			tokens = append(tokens, Token{Kind: curKind, Value: cur.String(), Escapes: escapes})
+			t := Token{Kind: curKind, Value: cur.String(), Escapes: escapes, Substs: substs}
+			if t.Kind == TokenWord && isAssignment(t.Value, escapes, firstQuote) {
+				switch cmd, ok := segmentCommand(tokens); {
+				case !ok:
+					// No command word yet: a prefix assignment.
+					t.Kind = TokenAssign
+				case cmd.Kind == TokenWord && cmd.Value == "export":
+					// export's NAME=value arguments are not word-split,
+					// as in bash.
+					for i := range t.Substs {
+						t.Substs[i].Quoted = true
+					}
+				}
+			}
+			tokens = append(tokens, t)
 		}
 		cur.Reset()
 		escapes = nil
+		substs = nil
+		curKind = TokenWord
+		firstQuote = -1
+	}
+
+	// toWord makes the token being built a plain word, as when quoted and
+	// unquoted text meet ('$a'b). Single-quoted text in a word is marked
+	// escaped so it stays literal through expansion.
+	toWord := func() {
+		if curKind == TokenSingleQuoted {
+			for k := 0; k < cur.Len(); k++ {
+				escapes = append(escapes, k)
+			}
+		}
 		curKind = TokenWord
 	}
 
@@ -281,17 +344,34 @@ func tokenize(line string) ([]Token, error) {
 			// a $variable.
 			if i+1 < len(line) {
 				i++
-				curKind = TokenWord
+				toWord()
 				cur.WriteByte(line[i])
 				escapes = append(escapes, cur.Len()-1)
 			} else {
 				// Trailing backslash at end of line: kept as a literal
 				// for now; this becomes line continuation once
 				// multi-line input exists.
-				curKind = TokenWord
+				toWord()
 				cur.WriteByte('\\')
 			}
+		case ch == '$' && i+1 < len(line) && line[i+1] == '(' && !(inQuote && quoteChar == '\''):
+			// $(...) command substitution, unquoted or in double quotes.
+			// Its text is kept as is and run when the token is expanded.
+			end, err := scanSubst(line, i+2)
+			if err != nil {
+				return nil, err
+			}
+			if !inQuote {
+				toWord()
+			}
+			start := cur.Len()
+			cur.WriteString(line[i : end+1])
+			substs = append(substs, CmdSubst{Start: start, End: cur.Len(), Cmd: line[i+2 : end], Quoted: inQuote})
+			i = end
 		case !inQuote && (ch == '\'' || ch == '"'):
+			if firstQuote < 0 {
+				firstQuote = cur.Len()
+			}
 			if cur.Len() == 0 {
 				if ch == '\'' {
 					curKind = TokenSingleQuoted
@@ -299,7 +379,7 @@ func tokenize(line string) ([]Token, error) {
 					curKind = TokenDoubleQuoted
 				}
 			} else {
-				curKind = TokenWord
+				toWord()
 			}
 			inQuote = true
 			quoteChar = ch
@@ -315,6 +395,14 @@ func tokenize(line string) ([]Token, error) {
 			inQuote = false
 		case !inQuote && (ch == ' ' || ch == '\t'):
 			emit()
+		case !inQuote && ch == '\n':
+			// A newline (as in a multi-line $(...)) ends a command like
+			// ';'. Blank lines and a newline after an operator
+			// ("a &&\n b") add nothing.
+			emit()
+			if len(tokens) > 0 && !isSegmentBoundary(tokens[len(tokens)-1].Kind) {
+				tokens = append(tokens, Token{Kind: TokenSemi, Value: ";"})
+			}
 		case !inQuote && cur.Len() == 0 && curKind == TokenWord && redirectLen(line[i:]) > 0:
 			// Redirection operators are only recognized at the start of a
 			// word, so "echo>file" stays a single word.
@@ -343,7 +431,9 @@ func tokenize(line string) ([]Token, error) {
 			tokens = append(tokens, Token{Kind: TokenBackground, Value: "&"})
 		default:
 			if !inQuote {
-				curKind = TokenWord
+				toWord()
+			} else if quoteChar == '\'' && curKind == TokenWord {
+				escapes = append(escapes, cur.Len())
 			}
 			cur.WriteByte(ch)
 		}
@@ -353,6 +443,106 @@ func tokenize(line string) ([]Token, error) {
 	}
 	emit()
 	return tokens, nil
+}
+
+// scanSubst returns the index of the ')' closing a $( whose text starts at
+// line[start]. Parentheses nest, and quotes, backslash escapes and nested
+// $(...) are skipped over, so a ')' or operator inside them doesn't end it.
+func scanSubst(line string, start int) (int, error) {
+	depth := 0
+	for j := start; j < len(line); j++ {
+		switch line[j] {
+		case '\\':
+			j++
+		case '\'':
+			k := strings.IndexByte(line[j+1:], '\'')
+			if k < 0 {
+				return 0, fmt.Errorf("unclosed quote")
+			}
+			j += k + 1
+		case '"':
+			end, err := scanDoubleQuoted(line, j+1)
+			if err != nil {
+				return 0, err
+			}
+			j = end
+		case '(':
+			depth++
+		case ')':
+			if depth == 0 {
+				return j, nil
+			}
+			depth--
+		}
+	}
+	return 0, errUnclosedSubst
+}
+
+// scanDoubleQuoted returns the index of the '"' closing a double-quoted
+// string whose text starts at line[start], skipping escapes and $(...).
+func scanDoubleQuoted(line string, start int) (int, error) {
+	for j := start; j < len(line); j++ {
+		switch {
+		case line[j] == '\\':
+			j++
+		case line[j] == '"':
+			return j, nil
+		case line[j] == '$' && j+1 < len(line) && line[j+1] == '(':
+			end, err := scanSubst(line, j+2)
+			if err != nil {
+				return 0, err
+			}
+			j = end
+		}
+	}
+	return 0, fmt.Errorf("unclosed quote")
+}
+
+// isAssignment reports whether a word is NAME=value, with NAME a valid
+// variable name ([A-Za-z_][A-Za-z0-9_]*) and neither it nor the '=' quoted
+// or escaped. firstQuote is the offset of the word's first quote, or -1.
+func isAssignment(value string, escapes []int, firstQuote int) bool {
+	eq := strings.IndexByte(value, '=')
+	if eq <= 0 || (firstQuote >= 0 && firstQuote <= eq) || !isName(value[:eq]) {
+		return false
+	}
+	for _, e := range escapes {
+		if e <= eq {
+			return false
+		}
+	}
+	return true
+}
+
+// isName reports whether s is a valid variable name.
+func isName(s string) bool {
+	if s == "" || '0' <= s[0] && s[0] <= '9' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isAlphaNum(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// segmentCommand returns the command word of the last command in tokens:
+// the first token after the last pipe or list operator that isn't a prefix
+// assignment. ok is false if that command has no word yet.
+func segmentCommand(tokens []Token) (Token, bool) {
+	start := 0
+	for i, t := range tokens {
+		if isSegmentBoundary(t.Kind) {
+			start = i + 1
+		}
+	}
+	for _, t := range tokens[start:] {
+		if t.Kind != TokenAssign {
+			return t, true
+		}
+	}
+	return Token{}, false
 }
 
 func tokenValues(tokens []Token) []string {
@@ -378,7 +568,7 @@ func parseTokens(tokens []Token, line string) (Executable, bool, error) {
 	}
 
 	if len(indices) == 0 {
-		return &Command{Tokens: tokens, Line: line}, background, nil
+		return newCommand(tokens, line), background, nil
 	}
 
 	// make sure pipes are in valid places
@@ -398,10 +588,10 @@ func parseTokens(tokens []Token, line string) (Executable, bool, error) {
 	mergeErr := make([]bool, 0, len(indices))
 	prev := 0
 	for _, idx := range indices {
-		stages = append(stages, &Command{Tokens: tokens[prev:idx]})
+		stages = append(stages, newCommand(tokens[prev:idx], ""))
 		mergeErr = append(mergeErr, tokens[idx].Kind == TokenMergePipe)
 		prev = idx + 1
 	}
-	stages = append(stages, &Command{Tokens: tokens[prev:]})
+	stages = append(stages, newCommand(tokens[prev:], ""))
 	return &Pipeline{Stages: stages, MergeErr: mergeErr}, background, nil
 }

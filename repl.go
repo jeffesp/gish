@@ -34,41 +34,11 @@ func execLine(line string, ctx *ExecCtx) {
 		skipHistory = true
 	}
 
-	tokens, err := tokenize(line)
-	if err != nil {
-		fmt.Fprintf(ctx.ErrOut, "%v\n", err)
-		return
-	}
-	// Aliases expand before the line is split so a body may itself hold
-	// ;, && or || (alias up='git pull && git push'), and so the body's own
-	// $VARs are expanded when its item runs.
-	tokens, err = expandAliases(tokens)
-	if err != nil {
-		fmt.Fprintf(ctx.ErrOut, "%v\n", err)
-		return
-	}
-	items, err := splitList(tokens)
-	if err != nil {
-		fmt.Fprintf(ctx.ErrOut, "%v\n", err)
-		return
-	}
-
 	dir, _ := os.Getwd()
 	start := time.Now()
-	code := 0
-
-	// Each item is expanded just before it runs, so $? and the working
-	// directory reflect the items before it. An item skipped by && or ||
-	// leaves the status of the last item that did run.
-	for _, item := range items {
-		if item.Op == TokenAnd && code != 0 || item.Op == TokenOr && code == 0 {
-			continue
-		}
-		c, ok := execItem(item.Tokens, line, ctx)
-		if !ok {
-			return
-		}
-		code = c
+	code, ok := runList(line, ctx)
+	if !ok {
+		return
 	}
 
 	if !skipHistory {
@@ -156,10 +126,62 @@ func runScannerREPL(ctx *ExecCtx) {
 	}
 }
 
+// runList tokenizes line and runs it as a command list, returning the exit
+// code of the last item that ran. ok is false if the line had a syntax
+// error (already reported to ctx.ErrOut). It is used for prompt lines and
+// for the text of $(...).
+func runList(line string, ctx *ExecCtx) (code int, ok bool) {
+	tokens, err := tokenize(line)
+	if err != nil {
+		fmt.Fprintf(ctx.ErrOut, "%v\n", err)
+		return 0, false
+	}
+	// Aliases expand before the line is split so a body may itself hold
+	// ;, && or || (alias up='git pull && git push'), and so the body's own
+	// $VARs are expanded when its item runs.
+	tokens, err = expandAliases(tokens)
+	if err != nil {
+		fmt.Fprintf(ctx.ErrOut, "%v\n", err)
+		return 0, false
+	}
+	items, err := splitList(tokens)
+	if err != nil {
+		fmt.Fprintf(ctx.ErrOut, "%v\n", err)
+		return 0, false
+	}
+
+	// Each item is expanded just before it runs, so $? and the working
+	// directory reflect the items before it. An item skipped by && or ||
+	// leaves the status of the last item that did run.
+	for _, item := range items {
+		if item.Op == TokenAnd && code != 0 || item.Op == TokenOr && code == 0 {
+			continue
+		}
+		c, ok := execItem(item.Tokens, line, ctx)
+		if !ok {
+			return 0, false
+		}
+		code = c
+	}
+	return code, true
+}
+
 // execItem expands, parses and runs one command or pipeline of a command
 // list and returns its exit code. ok is false if the item could not be
 // built (a syntax error was reported), which abandons the rest of the line.
 func execItem(tokens []Token, line string, ctx *ExecCtx) (code int, ok bool) {
+	// Command substitutions run first; their output is marked escaped so
+	// the later passes leave it alone.
+	tokens, substCode, substRan, err := expandSubsts(tokens, ctx)
+	if err != nil {
+		return 0, false
+	}
+	if len(tokens) == 0 {
+		// Only substitutions that produced nothing: no command to run,
+		// and the status is theirs.
+		recordExitCode(substCode)
+		return substCode, true
+	}
 	tokens = expandTildes(tokens)
 	tokens = expandVars(tokens)
 	tokens = expandGlobs(tokens)
@@ -189,6 +211,10 @@ func execItem(tokens []Token, line string, ctx *ExecCtx) (code int, ok bool) {
 	if err := exe.Exec(ctx); err != nil {
 		fmt.Fprintf(ctx.ErrOut, "%v\n", err)
 		code = exitCode(err)
+	} else if c, ok := exe.(*Command); ok && len(c.Tokens) == 0 && substRan {
+		// As in bash, a line of only assignments takes the status of its
+		// last command substitution.
+		code = substCode
 	}
 	recordExitCode(code)
 	return code, true

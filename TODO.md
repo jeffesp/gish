@@ -6,7 +6,6 @@
 
 scripting.go:16 — InitScripting replaces the global jsVM on every call. Any builtin registered via gish.register() captures the JS callback from the old runtime, but builtinJS uses the new runtime. In production this is called once, but it's a footgun for testing and future changes.
 
-
 ### gish.source resolves relative paths against the current directory
 
 This works inside `init.js` (gish changes into the config directory while it runs) but not from a registered command or later call, where the cwd is wherever the user is. Resolving against the config dir instead would change the documented behavior, so it is left alone for now.
@@ -41,9 +40,9 @@ Still open: arrows, Home/End, Delete, and Alt+Left/Right are already decoded by 
 
 A failing prompt function is now reported once per distinct error even when `GISH_TRACES=0` (previously it was only reported when a trace file was written).
 
-### No multi-line input / line continuation
+### ~~No multi-line input / line continuation~~ — resolved
 
-The REPL has no way to continue a command across multiple lines (e.g., trailing `\` or unclosed quotes prompting for more input). Every `ReadLine`/`Scan` is treated as complete.
+`readCommand` (multiline.go) keeps reading lines behind a `GISH_PS2` (default `> `) prompt while `scanInput` finds the input incomplete: a trailing unquoted `\`, an open `'`, `"` or `$(`, or a trailing `|`, `|&`, `&&` or `||`. It joins the lines as bash does and is used by both the raw-terminal and piped-input REPLs. Ctrl+C now makes `term.Terminal.ReadLine` return `ErrInterrupt`, so it abandons the whole command; Ctrl+D on a continuation line reports the missing quote and discards it. The joined command is one history entry (the JSON history file escapes its newlines) and up-arrow draws embedded newlines as `↵`. Not handled: `case ... )` patterns inside `$( )` (their `)` closes the substitution early), backticks, here-documents, and `{`/`}` or `(`/`)` groups, which gish doesn't support anyway.
 
 ### ~~No command separators (`;`, `&&`, `||`)~~ — resolved
 

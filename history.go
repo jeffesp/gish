@@ -150,6 +150,17 @@ func (h *termHistory) Add(entry string) {
 	}
 }
 
+// collapse replaces the last n entries — the physical lines of a
+// multi-line command, which the terminal records one by one — with cmd,
+// the joined command. An empty cmd (an abandoned command) just drops them.
+func (h *termHistory) collapse(n int, cmd string) {
+	n = min(n, len(h.entries))
+	h.entries = h.entries[:len(h.entries)-n]
+	if cmd != "" {
+		h.Add(cmd)
+	}
+}
+
 func (h *termHistory) Len() int {
 	return len(h.entries)
 }

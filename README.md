@@ -143,15 +143,15 @@ gish> make &> build.log
 gish> sort < names.txt
 ```
 
-| Operator       | Named form    | Meaning                          |
-| -------------- | ------------- | -------------------------------- |
-| `>`            | `out>`        | stdout to file (overwrite)       |
-| `>>`           | `out>>`       | stdout to file (append)          |
-| `2>`           | `err>`        | stderr to file (overwrite)       |
-| `2>>`          | `err>>`       | stderr to file (append)          |
-| `&>`           | `out+err>`    | stdout and stderr to one file    |
-| `&>>`          | `out+err>>`   | both, appended                   |
-| `<`            | `in<`         | stdin from file                  |
+| Operator | Named form  | Meaning                       |
+| -------- | ----------- | ----------------------------- |
+| `>`      | `out>`      | stdout to file (overwrite)    |
+| `>>`     | `out>>`     | stdout to file (append)       |
+| `2>`     | `err>`      | stderr to file (overwrite)    |
+| `2>>`    | `err>>`     | stderr to file (append)       |
+| `&>`     | `out+err>`  | stdout and stderr to one file |
+| `&>>`    | `out+err>>` | both, appended                |
+| `<`      | `in<`       | stdin from file               |
 
 - Operators must start a word: `echo > f` redirects but `echo>f` is one word. The file name may follow immediately (`2>/dev/null`).
 - Each command in a pipeline has its own redirects. `cmd 2> /dev/null | next` discards `cmd`'s errors and pipes its output. `cmd > f | next` writes to `f` and `next` gets nothing.
@@ -171,15 +171,15 @@ gish> make &> build.log
 gish> sort < names.txt
 ```
 
-| Operator       | Named form    | Meaning                          |
-| -------------- | ------------- | -------------------------------- |
-| `>`            | `out>`        | stdout to file (overwrite)       |
-| `>>`           | `out>>`       | stdout to file (append)          |
-| `2>`           | `err>`        | stderr to file (overwrite)       |
-| `2>>`          | `err>>`       | stderr to file (append)          |
-| `&>`           | `out+err>`    | stdout and stderr to one file    |
-| `&>>`          | `out+err>>`   | both, appended                   |
-| `<`            | `in<`         | stdin from file                  |
+| Operator | Named form  | Meaning                       |
+| -------- | ----------- | ----------------------------- |
+| `>`      | `out>`      | stdout to file (overwrite)    |
+| `>>`     | `out>>`     | stdout to file (append)       |
+| `2>`     | `err>`      | stderr to file (overwrite)    |
+| `2>>`    | `err>>`     | stderr to file (append)       |
+| `&>`     | `out+err>`  | stdout and stderr to one file |
+| `&>>`    | `out+err>>` | both, appended                |
+| `<`      | `in<`       | stdin from file               |
 
 - Operators must start a word: `echo > f` redirects but `echo>f` is one word. The file name may follow immediately (`2>/dev/null`).
 - Each command in a pipeline has its own redirects. `cmd 2> /dev/null | next` discards `cmd`'s errors and pipes its output. `cmd > f | next` writes to `f` and `next` gets nothing.

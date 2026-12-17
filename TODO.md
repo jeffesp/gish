@@ -6,7 +6,6 @@
 
 scripting.go:16 — InitScripting replaces the global jsVM on every call. Any builtin registered via gish.register() captures the JS callback from the old runtime, but builtinJS uses the new runtime. In production this is called once, but it's a footgun for testing and future changes.
 
-
 ### gish.source resolves relative paths against the current directory
 
 This works inside `init.js` (gish changes into the config directory while it runs) but not from a registered command or later call, where the cwd is wherever the user is. Resolving against the config dir instead would change the documented behavior, so it is left alone for now.

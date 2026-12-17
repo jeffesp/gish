@@ -938,6 +938,11 @@ func (t *Terminal) ReadLine() (line string, err error) {
 	return t.readLine()
 }
 
+// ErrInterrupt is returned from ReadLine (and ReadPassword) when the user
+// presses Ctrl+C. The partial line has already been discarded and "^C"
+// echoed; the cursor is at the start of a fresh line.
+var ErrInterrupt = errors.New("terminal: interrupted")
+
 func (t *Terminal) readLine() (line string, err error) {
 	// t.lock must be held at this point
 
@@ -1147,11 +1152,6 @@ type pasteIndicatorError struct{}
 func (pasteIndicatorError) Error() string {
 	return "terminal: ErrPasteIndicator not correctly handled"
 }
-
-// ErrInterrupt is returned from ReadLine (and ReadPassword) when the user
-// presses Ctrl+C. The partial line has already been discarded and "^C"
-// echoed; the cursor is at the start of a fresh line.
-var ErrInterrupt = errors.New("terminal: interrupted")
 
 // ErrPasteIndicator may be returned from ReadLine as the error, in addition
 // to valid line data. It indicates that bracketed paste mode is enabled and

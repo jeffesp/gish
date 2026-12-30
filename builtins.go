@@ -19,6 +19,7 @@ func RegisterBuiltin(name string, fn BuiltinFunc) {
 
 func init() {
 	RegisterBuiltin("set", builtinSet)
+	RegisterBuiltin("export", builtinExport)
 	RegisterBuiltin("unset", builtinUnset)
 	RegisterBuiltin("env", builtinEnv)
 	RegisterBuiltin("clear", builtinClear)
@@ -35,6 +36,34 @@ func builtinSet(cmd *Command, ctx *ExecCtx) error {
 		return fmt.Errorf("usage: set KEY VALUE")
 	}
 	return os.Setenv(args[0].Value, args[1].Value)
+}
+
+// builtinExport sets each NAME=value argument in the environment, like an
+// assignment-only line. gish has no unexported variables, so a bare NAME
+// is accepted and does nothing. With no arguments it prints the
+// environment, like env.
+func builtinExport(cmd *Command, ctx *ExecCtx) error {
+	args := cmd.Args()
+	if len(args) == 0 {
+		return builtinEnv(cmd, ctx)
+	}
+	var bad []string
+	for _, a := range args {
+		name, value, hasValue := strings.Cut(a.Value, "=")
+		if !isName(name) {
+			bad = append(bad, a.Value)
+			continue
+		}
+		if hasValue {
+			if err := os.Setenv(name, value); err != nil {
+				return err
+			}
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("export: not a valid identifier: %s", strings.Join(bad, ", "))
+	}
+	return nil
 }
 
 func builtinUnset(cmd *Command, ctx *ExecCtx) error {

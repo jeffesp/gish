@@ -130,6 +130,7 @@ func TestTokenizeNewlines(t *testing.T) {
 func TestExecLineSubst(t *testing.T) {
 	historyFile = filepath.Join(t.TempDir(), "h")
 	t.Setenv("GISH_SUBST_VAR", "value")
+	sink := filepath.Join(t.TempDir(), "sink") // portable stand-in for /dev/null
 	setAlias("gishsubalias", "echo aliased")
 	defer unsetAlias("gishsubalias")
 
@@ -157,7 +158,7 @@ func TestExecLineSubst(t *testing.T) {
 		{"echo $(echo a | tr a b)", "b\n"},
 		{"echo $(echo a; echo b)", "a b\n"},
 		{"echo $(false || echo rescued)", "rescued\n"},
-		{"echo $(true && echo x > /dev/null; echo y)", "y\n"},
+		{"echo $(true && echo x > '" + sink + "'; echo y)", "y\n"},
 		{`echo $(echo ')' "a;b")`, ") a;b\n"},
 		{"echo $(echo $(echo nested))", "nested\n"},
 		{`echo "$(echo "inner $(echo "deep")")"`, "inner deep\n"},
@@ -195,10 +196,13 @@ func TestExecLineSubstNoGlob(t *testing.T) {
 func TestExecLineSubstSeesEarlierItems(t *testing.T) {
 	historyFile = filepath.Join(t.TempDir(), "h")
 	t.Chdir(t.TempDir())
-	dir, _ := filepath.EvalSymlinks(t.TempDir())
-	out, errOut := runLine(t, "cd '"+dir+"' && echo $(pwd)")
-	if got, _ := filepath.EvalSymlinks(strings.TrimSpace(out)); got != dir {
-		t.Errorf("cd && echo $(pwd) = %q (stderr %q), want %q", out, errOut, dir)
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "marker.txt"), nil, 0o644)
+	// The substitution runs after the cd, so its glob sees marker.txt. (Not
+	// $(pwd): on Windows that resolves to Git's pwd.exe, which prints /c/... paths.)
+	out, errOut := runLine(t, "cd '"+dir+"' && echo $(echo *.txt)")
+	if out != "marker.txt\n" {
+		t.Errorf("cd && echo $(echo *.txt) = %q (stderr %q), want marker.txt", out, errOut)
 	}
 }
 
@@ -232,6 +236,7 @@ func TestExecLineSubstStderr(t *testing.T) {
 
 func TestExecLineSubstExitStatus(t *testing.T) {
 	historyFile = filepath.Join(t.TempDir(), "h")
+	sink := filepath.Join(t.TempDir(), "sink") // portable stand-in for /dev/null
 	cases := []struct {
 		line string
 		want string
@@ -242,8 +247,8 @@ func TestExecLineSubstExitStatus(t *testing.T) {
 		{"GISH_SUBST_X=$(true) GISH_SUBST_Y=$(false); echo $?", "1\n"},
 		{"GISH_SUBST_X=$(false) GISH_SUBST_Y=$(true); echo $?", "0\n"},
 		// Otherwise the command's own status counts.
-		{"echo $(false) > /dev/null; echo $?", "0\n"},
-		{"true; echo x$(false) > /dev/null; echo $?", "0\n"},
+		{"echo $(false) > '" + sink + "'; echo $?", "0\n"},
+		{"true; echo x$(false) > '" + sink + "'; echo $?", "0\n"},
 		// A line of only an empty substitution has its status.
 		{"$(false); echo $?", "1\n"},
 		{"$(true); echo $?", "0\n"},
@@ -252,7 +257,7 @@ func TestExecLineSubstExitStatus(t *testing.T) {
 		// The inner command sees the outer $?.
 		{"false; echo $(echo $?)", "1\n"},
 		// && and || follow the command, not the substitution.
-		{"echo $(false) > /dev/null && echo ran", "ran\n"},
+		{"echo $(false) > '" + sink + "' && echo ran", "ran\n"},
 	}
 	defer os.Unsetenv("GISH_SUBST_X")
 	defer os.Unsetenv("GISH_SUBST_Y")

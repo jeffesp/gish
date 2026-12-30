@@ -132,6 +132,27 @@ The lines join the way bash joins them: a backslash-newline is removed (outside 
 - Set `GISH_PS2` to change the continuation prompt, e.g. `set GISH_PS2 '... '` or `gish.env.set("GISH_PS2", "... ")` in `init.js`.
 - Piped input and scripts continue lines the same way, without the interactive editing.
 
+## Command Substitution
+
+`$(command)` runs a command and puts its output into the line:
+
+```
+gish> curl -H "Authorization: Bearer $(gcloud auth print-identity-token)" http://127.0.0.1:9446/
+gish> SECRET="$(openssl rand -base64 32)"
+gish> cd /tmp && echo $(pwd)
+```
+
+- The text inside is a full gish command line: aliases, builtins, pipes, redirects, `;`, `&&` and `||` all work, and so does nesting (`$(echo $(date))`). Quotes and operators inside don't end it early: `$(echo ')' | tr ';' x)`.
+- Its stdout is captured and trailing newlines removed. Its stderr goes to the terminal, and it reads the shell's stdin.
+- Inside double quotes the output is one word, as is. Unquoted, it is split into words on spaces, tabs and newlines, and a substitution that prints nothing leaves no word behind (`"$(true)"` is an empty word). In an assignment (`X=$(cmd)`, `export X=$(cmd)`) it is never split.
+- The output is not expanded again: no globbing (`$(echo '*.go')` gives `*.go`), no `~`, and no `$VAR`.
+- It is recognised unquoted and in double quotes, but not in single quotes or after a backslash: `'$(x)'` and `\$(x)` are literal.
+- Like each part of a command list, it runs when its item runs, so `cd x && echo $(pwd)` sees the new directory.
+- Like a bash subshell, a `cd`, assignment or `export` inside it does not change the shell.
+- `$?`: a line of only assignments (`X=$(false)`) takes the status of its last substitution. Otherwise the status is the command's own, and `$?` elsewhere in the same command still refers to the command before.
+- The text may span several lines; newlines inside separate commands like `;`.
+- Not supported: backticks (`` `cmd` ``), `$((arithmetic))`, and process substitution (`<(cmd)`). A substitution runs inside gish, not in a forked subshell, so JS state or aliases it changes do persist.
+
 ## Environment Assignments
 
 `NAME=value` words before a command set environment variables for that command only:
@@ -141,7 +162,7 @@ gish> API_KEY=mp-load-key-1 JOBS_KEY=local-jobs-key node scripts/load.mjs
 gish> PATH="$HOME/.nvm/versions/node/v24/bin:$PATH" ./scripts/provision.sh
 ```
 
-- `NAME` is `[A-Za-z_][A-Za-z0-9_]*`. The value is expanded like other words (`$VAR`, quotes), but never split or globbed.
+- `NAME` is `[A-Za-z_][A-Za-z0-9_]*`. The value is expanded like other words (`$VAR`, quotes, `$(...)`), but never split or globbed.
 - A `PATH` among them is also used to find the command itself.
 - Each command of a pipeline or list has its own: `A=1 cmd | B=2 other`.
 - An alias after them still expands: `FOO=1 ll`.

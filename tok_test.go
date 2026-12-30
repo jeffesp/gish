@@ -105,6 +105,47 @@ func TestExpandTokens(t *testing.T) {
 	}
 }
 
+// Escape offsets follow their bytes through variable expansion, so an
+// escaped glob character still blocks globbing afterwards.
+func TestExpandTokenKeepsEscapes(t *testing.T) {
+	t.Setenv("GISH_EXP_TEST", "hello")
+	cases := []struct {
+		in          Token
+		wantValue   string
+		wantEscapes []int
+	}{
+		{Token{Kind: TokenWord, Value: "$GISH_EXP_TEST*", Escapes: []int{14}}, "hello*", []int{5}},
+		{Token{Kind: TokenWord, Value: "*$GISH_EXP_TEST", Escapes: []int{0}}, "*hello", []int{0}},
+		{Token{Kind: TokenWord, Value: "a$b", Escapes: []int{1}}, "a$b", []int{1}},
+		{Token{Kind: TokenWord, Value: "${GISH_EXP_TEST}x$y", Escapes: []int{17}}, "hellox$y", []int{6}},
+	}
+	for _, c := range cases {
+		got := expandToken(c.in)
+		if got.Value != c.wantValue || !slices.Equal(got.Escapes, c.wantEscapes) {
+			t.Errorf("expandToken(%+v) = %q %v, want %q %v", c.in, got.Value, got.Escapes, c.wantValue, c.wantEscapes)
+		}
+	}
+}
+
+func TestExecLineEscapedGlob(t *testing.T) {
+	historyFile = t.TempDir() + "/h"
+	t.Chdir(t.TempDir())
+	t.Setenv("GISH_GLOB_VAR", "f")
+	os.WriteFile("fa", nil, 0o644)
+	cases := []struct{ line, want string }{
+		{`echo f\*`, "f*\n"},
+		{`echo $GISH_GLOB_VAR\*`, "f*\n"},
+		{`echo 'f'*`, "f*\n"},
+		{`echo f*`, "fa\n"},
+		{`echo $GISH_GLOB_VAR*`, "fa\n"},
+	}
+	for _, c := range cases {
+		if out, _ := runLine(t, c.line); out != c.want {
+			t.Errorf("execLine(%q) = %q, want %q", c.line, out, c.want)
+		}
+	}
+}
+
 func TestGlobTokens(t *testing.T) {
 	temp, err := os.MkdirTemp("", "gish-glob-test")
 	if err != nil {

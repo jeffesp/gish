@@ -106,9 +106,11 @@ func TestBuiltinEnv(t *testing.T) {
 }
 
 func TestBuiltinCd(t *testing.T) {
-	isolateGlobals(t) // restores cwd and OLDPWD
-
+	// TempDir first: cleanups run last-in-first-out, so isolateGlobals must
+	// restore the cwd before the TempDir removal runs (Windows cannot remove
+	// the process's working directory).
 	tmp := t.TempDir()
+	isolateGlobals(t) // restores cwd and OLDPWD
 	var buf bytes.Buffer
 
 	if err := builtinCd(testCmd(words(tmp)), testCtx(&buf)); err != nil {
@@ -178,9 +180,8 @@ func TestExecLineExpansion(t *testing.T) {
 }
 
 func TestExecLineCdExpansion(t *testing.T) {
-	isolateGlobals(t) // restores cwd and OLDPWD
-
-	tmp := t.TempDir()
+	tmp := t.TempDir() // before isolateGlobals; see TestBuiltinCd
+	isolateGlobals(t)  // restores cwd and OLDPWD
 	t.Setenv("GISH_CD_TEST", tmp)
 
 	var buf bytes.Buffer

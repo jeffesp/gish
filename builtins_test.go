@@ -73,7 +73,7 @@ func TestBuiltinSetErrors(t *testing.T) {
 }
 
 func TestBuiltinUnset(t *testing.T) {
-	os.Setenv("GISH_UNSET_TEST", "value")
+	t.Setenv("GISH_UNSET_TEST", "value")
 	var buf bytes.Buffer
 	if err := builtinUnset(testCmd(words("GISH_UNSET_TEST")), testCtx(&buf)); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -94,8 +94,7 @@ func TestBuiltinUnsetErrors(t *testing.T) {
 }
 
 func TestBuiltinEnv(t *testing.T) {
-	os.Setenv("GISH_ENV_TEST", "present")
-	defer os.Unsetenv("GISH_ENV_TEST")
+	t.Setenv("GISH_ENV_TEST", "present")
 
 	var buf bytes.Buffer
 	if err := builtinEnv(testCmd(words()), testCtx(&buf)); err != nil {
@@ -107,8 +106,7 @@ func TestBuiltinEnv(t *testing.T) {
 }
 
 func TestBuiltinCd(t *testing.T) {
-	orig, _ := os.Getwd()
-	defer os.Chdir(orig)
+	isolateGlobals(t) // restores cwd and OLDPWD
 
 	tmp := t.TempDir()
 	var buf bytes.Buffer
@@ -126,8 +124,7 @@ func TestBuiltinCd(t *testing.T) {
 }
 
 func TestBuiltinCdHome(t *testing.T) {
-	orig, _ := os.Getwd()
-	defer os.Chdir(orig)
+	isolateGlobals(t) // restores cwd and OLDPWD
 
 	// Same resolution the builtin uses: $HOME, falling back to the
 	// platform user home (Windows does not set HOME).
@@ -162,8 +159,8 @@ func TestBuiltinCdErrors(t *testing.T) {
 }
 
 func TestExecLineExpansion(t *testing.T) {
-	os.Setenv("GISH_EXEC_TEST", "expanded")
-	defer os.Unsetenv("GISH_EXEC_TEST")
+	isolateGlobals(t)
+	t.Setenv("GISH_EXEC_TEST", "expanded")
 
 	var buf bytes.Buffer
 	ctx := &ExecCtx{In: strings.NewReader(""), Out: &buf, ErrOut: io.Discard}
@@ -181,12 +178,10 @@ func TestExecLineExpansion(t *testing.T) {
 }
 
 func TestExecLineCdExpansion(t *testing.T) {
-	orig, _ := os.Getwd()
-	defer os.Chdir(orig)
+	isolateGlobals(t) // restores cwd and OLDPWD
 
 	tmp := t.TempDir()
-	os.Setenv("GISH_CD_TEST", tmp)
-	defer os.Unsetenv("GISH_CD_TEST")
+	t.Setenv("GISH_CD_TEST", tmp)
 
 	var buf bytes.Buffer
 	ctx := &ExecCtx{In: strings.NewReader(""), Out: &buf, ErrOut: io.Discard}

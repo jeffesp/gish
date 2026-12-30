@@ -13,6 +13,7 @@ import (
 // initTestVM creates a fresh JS runtime for testing, wired to a buffer.
 func initTestVM(t *testing.T) (*bytes.Buffer, *ExecCtx) {
 	t.Helper()
+	isolateGlobals(t)
 	var buf bytes.Buffer
 	ctx := &ExecCtx{In: strings.NewReader(""), Out: &buf, ErrOut: &buf}
 	InitScripting(ctx)
@@ -298,8 +299,7 @@ func TestGishEnvAll(t *testing.T) {
 	buf, _ := initTestVM(t)
 	buf.Reset()
 
-	os.Setenv("GISH_JS_ALL_TEST", "yes")
-	defer os.Unsetenv("GISH_JS_ALL_TEST")
+	t.Setenv("GISH_JS_ALL_TEST", "yes")
 
 	_, err := jsVM.RunString(`
 		var all = gish.env.all();

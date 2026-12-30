@@ -9,6 +9,7 @@ import (
 // runConsole evaluates src in a fresh VM and returns stdout and stderr.
 func runConsole(t *testing.T, src string) (stdout, stderr string) {
 	t.Helper()
+	isolateGlobals(t)
 	var o, e bytes.Buffer
 	ctx := &ExecCtx{In: strings.NewReader(""), Out: &o, ErrOut: &e}
 	InitScripting(ctx)

@@ -66,6 +66,11 @@ func TestParseTokensAssignments(t *testing.T) {
 	if !slices.Equal(p.Stages[0].Env, []string{"A=1"}) || !slices.Equal(p.Stages[1].Env, []string{"B=2"}) {
 		t.Errorf("stage envs = %q, %q", p.Stages[0].Env, p.Stages[1].Env)
 	}
+
+	exe, _, _ = parseTokens(mustTokenize(t, "A=1"), "A=1")
+	if c := exe.(*Command); len(c.Tokens) != 0 || !slices.Equal(c.Env, []string{"A=1"}) {
+		t.Errorf("assignment-only: tokens %v env %q", c.Tokens, c.Env)
+	}
 }
 
 func TestExecLineAssignments(t *testing.T) {
@@ -91,6 +96,7 @@ func TestExecLineAssignments(t *testing.T) {
 		// Each pipeline stage gets its own.
 		{`echo x | GISH_ASSIGN_A=p sh -c 'cat; echo $GISH_ASSIGN_A'`, "x\np\n"},
 		{`GISH_ASSIGN_A=p sh -c 'echo $GISH_ASSIGN_A' | sh -c 'cat; echo "[$GISH_ASSIGN_A]"'`, "p\n[]\n"},
+		{`GISH_ASSIGN_A=1 | sh -c 'echo "[$GISH_ASSIGN_A]"'`, "[]\n"},
 		// Aliases expand after a prefix.
 		{"GISH_ASSIGN_A=al gishassignalias", "alias:al\n"},
 		// Words that look like assignments but aren't.
@@ -128,6 +134,33 @@ func TestExecLineAssignmentBuiltinTemporary(t *testing.T) {
 	}
 	if got := os.Getenv("GISH_ASSIGN_C"); got != "orig" {
 		t.Errorf("GISH_ASSIGN_C = %q after the builtin, want orig", got)
+	}
+}
+
+func TestExecLineAssignmentOnly(t *testing.T) {
+	historyFile = filepath.Join(t.TempDir(), "h")
+	defer os.Unsetenv("GISH_ASSIGN_D")
+	defer os.Unsetenv("GISH_ASSIGN_E")
+	t.Setenv("GISH_ASSIGN_F", "f")
+
+	out, errOut := runLine(t, `GISH_ASSIGN_D=1 GISH_ASSIGN_E="x  $GISH_ASSIGN_F"`)
+	if out != "" || errOut != "" {
+		t.Errorf("out=%q err=%q", out, errOut)
+	}
+	if got := os.Getenv("GISH_ASSIGN_D"); got != "1" {
+		t.Errorf("GISH_ASSIGN_D = %q", got)
+	}
+	if got := os.Getenv("GISH_ASSIGN_E"); got != "x  f" {
+		t.Errorf("GISH_ASSIGN_E = %q", got)
+	}
+	if out, _ := runLine(t, "echo $GISH_ASSIGN_D"); out != "1\n" {
+		t.Errorf("later line sees %q", out)
+	}
+
+	// A quoted one is a command name.
+	_, errOut = runLine(t, "'GISH_ASSIGN_G=1'")
+	if _, ok := os.LookupEnv("GISH_ASSIGN_G"); ok || errOut == "" {
+		t.Errorf("quoted assignment ran as one (err %q)", errOut)
 	}
 }
 

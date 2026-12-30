@@ -146,6 +146,7 @@ gish> PATH="$HOME/.nvm/versions/node/v24/bin:$PATH" ./scripts/provision.sh
 - An alias after them still expands: `FOO=1 ll`.
 - The command's own arguments are expanded before the assignments take effect, so `FOO=1 echo $FOO` prints the old `FOO`, as in bash.
 - Builtins and JS commands run inside gish, so for them the variables are set in gish's own environment while the command runs and then put back. In a pipeline, every builtin stage sees the assignments of all builtin stages (external stages only see their own).
+- A line of only assignments (`FOO=bar`, `X=1 Y=2`) sets them in the shell, exported, like `set` and `export`. Alone in a pipeline stage (`X=1 | cat`) they do nothing.
 - A quoted or escaped name or `=` (`'FOO=bar'`, `FOO\=bar`), or a word after the command name (`cmd FOO=bar`), is an ordinary word.
 - Not supported: `~` expansion after `=` or `:` in the value, arrays, and `+=`.
 

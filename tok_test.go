@@ -93,6 +93,7 @@ func TestExpandTokens(t *testing.T) {
 		{"escaped embedded var stays literal", Token{Kind: TokenWord, Value: "say$GISH_EXP_TEST", Escapes: []int{3}}, "say$GISH_EXP_TEST"},
 		{"partial escape leaves rest expandable", Token{Kind: TokenWord, Value: "a$X$GISH_EXP_TEST", Escapes: []int{1}}, "a$Xhello"},
 		{"escaped dollar in double quotes", Token{Kind: TokenDoubleQuoted, Value: "$GISH_EXP_TEST", Escapes: []int{0}}, "$GISH_EXP_TEST"},
+		{"assignment value", Token{Kind: TokenAssign, Value: "X=$GISH_EXP_TEST"}, "X=hello"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -162,6 +163,12 @@ func TestTokenizeEscapes(t *testing.T) {
 		{"\"a\\nb\"", []Token{{Kind: TokenDoubleQuoted, Value: "a\\nb"}}},
 		{"a\\", []Token{{Kind: TokenWord, Value: "a\\"}}},
 		{"a\\ b|c", []Token{{Kind: TokenWord, Value: "a b", Escapes: []int{1}}, {Kind: TokenPipe, Value: "|"}, {Kind: TokenWord, Value: "c"}}},
+		// Single-quoted text inside a mixed word stays literal.
+		{"'$a'b", []Token{{Kind: TokenWord, Value: "$ab", Escapes: []int{0, 1}}}},
+		{"a'$b'c", []Token{{Kind: TokenWord, Value: "a$bc", Escapes: []int{1, 2}}}},
+		{`"x"'$y'`, []Token{{Kind: TokenWord, Value: "x$y", Escapes: []int{1, 2}}}},
+		{`'a'\b`, []Token{{Kind: TokenWord, Value: "ab", Escapes: []int{0, 1}}}},
+		{`a"$b"`, []Token{{Kind: TokenWord, Value: "a$b"}}},
 	}
 	for _, c := range cases {
 		toks, err := tokenize(c.input)

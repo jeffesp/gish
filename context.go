@@ -23,6 +23,11 @@ type ExecCtx struct {
 	// OnStop, if set, runs when the command is stopped, just before its
 	// process group is killed.
 	OnStop func()
+
+	// Environ, if set, is the environment an external command starts
+	// from instead of os.Environ() (set by Pipeline.Exec while builtin
+	// stages' prefix assignments are in the process environment).
+	Environ []string
 }
 
 func (ctx *ExecCtx) WireCmd(cmd *exec.Cmd) {

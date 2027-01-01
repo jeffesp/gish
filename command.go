@@ -22,24 +22,32 @@ type Command struct {
 	Tokens    []Token
 	Line      string
 	Redirects []Redirect
-	// Env holds the command's NAME=value prefix assignments.
+	// Env holds the command's NAME=value prefix assignments. A command
+	// with Env but no Tokens is an assignment-only line.
 	Env []string
 }
 
 // newCommand builds a Command from one pipeline stage's tokens, moving its
-// leading prefix assignments into Env. A stage of only assignments has no
-// command to give them to, so it is left as an ordinary command.
+// leading prefix assignments into Env.
 func newCommand(tokens []Token, line string) *Command {
 	c := &Command{Line: line}
 	i := 0
 	for ; i < len(tokens) && tokens[i].Kind == TokenAssign; i++ {
 		c.Env = append(c.Env, tokens[i].Value)
 	}
-	if i == len(tokens) {
-		c.Env, i = nil, 0
-	}
 	c.Tokens = tokens[i:]
 	return c
+}
+
+// setEnv sets each NAME=value of env in the process environment.
+func setEnv(env []string) error {
+	for _, kv := range env {
+		k, v, _ := strings.Cut(kv, "=")
+		if err := os.Setenv(k, v); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // applyEnv sets env in the process environment and returns a function that
@@ -162,6 +170,11 @@ func (c *Command) Start(ctx *ExecCtx) (wait func() error, kill func()) {
 }
 
 func (c *Command) start(ctx *ExecCtx) (wait func() error, kill func()) {
+	if len(c.Tokens) == 0 {
+		// Assignments alone in a pipeline stage affect nothing, as in
+		// bash, where each stage runs in a subshell.
+		return func() error { return nil }, func() {}
+	}
 	if fn, ok := Builtins[c.Name()]; ok {
 		// Pipeline.Exec has applied this stage's assignments.
 		done := make(chan error, 1)
@@ -242,6 +255,11 @@ func (c *Command) Exec(ctx *ExecCtx) error {
 		return err
 	}
 	defer closeFiles()
+	if len(c.Tokens) == 0 {
+		// An assignment-only line sets the variables in the shell. gish
+		// has no unexported variables, so they are exported, like set.
+		return setEnv(c.Env)
+	}
 	if fn, ok := Builtins[c.Name()]; ok {
 		restore := applyEnv(c.Env)
 		defer restore()

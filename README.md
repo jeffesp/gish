@@ -15,10 +15,11 @@ This is nowhere near a real shell yet. BUT, I will be adding globs and tab-compl
 
 The following builtins are available:
 
-### Environment Manipulation - `env`, `set`, and `unset`
+### Environment Manipulation - `env`, `set`, `export`, and `unset`
 
 - `env` will print all the current environment variables.
 - `set KEY VALUE` will either create or overwrite an environment variable
+- `export KEY=VALUE ...` does the same for each argument, so lines pasted from bash or zsh work. A bare `export KEY` is accepted and does nothing (every gish variable is already exported), and `export` alone prints the environment like `env`. See Environment Assignments below.
 - `unset KEY` will remove the environment variable
 
 ### Working Dir - `cwd`, and `cd`

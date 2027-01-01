@@ -38,6 +38,8 @@ func TestTokenizeAssignments(t *testing.T) {
 		// Each command of a line has its own prefix.
 		{"a | B=1 c", []TokenKind{W, TokenPipe, A, W}, []string{"a", "|", "B=1", "c"}},
 		{"a && B=1 c; D=2", []TokenKind{W, TokenAnd, A, W, TokenSemi, A}, []string{"a", "&&", "B=1", "c", ";", "D=2"}},
+		// export's arguments are words (the builtin parses them).
+		{"export A=1 B", []TokenKind{W, W, W}, []string{"export", "A=1", "B"}},
 	}
 	for _, c := range cases {
 		got := mustTokenize(t, c.in)
@@ -214,5 +216,35 @@ func TestLookPathIn(t *testing.T) {
 	}
 	if got, _ := lookPathIn("./x", ""); got != "./x" {
 		t.Errorf("a name with a slash is used as is, got %q", got)
+	}
+}
+
+func TestBuiltinExport(t *testing.T) {
+	defer os.Unsetenv("GISH_EXPORT_A")
+	defer os.Unsetenv("GISH_EXPORT_B")
+	os.Unsetenv("GISH_EXPORT_C")
+
+	var buf bytes.Buffer
+	err := builtinExport(testCmd(words("GISH_EXPORT_A=1", "GISH_EXPORT_B=x=y", "GISH_EXPORT_C")), testCtx(&buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if os.Getenv("GISH_EXPORT_A") != "1" || os.Getenv("GISH_EXPORT_B") != "x=y" {
+		t.Errorf("A=%q B=%q", os.Getenv("GISH_EXPORT_A"), os.Getenv("GISH_EXPORT_B"))
+	}
+	if _, ok := os.LookupEnv("GISH_EXPORT_C"); ok {
+		t.Errorf("bare NAME should not create the variable")
+	}
+
+	if err := builtinExport(testCmd(words("1BAD=x", "GISH_EXPORT_A=2", "-p")), testCtx(&buf)); err == nil {
+		t.Errorf("expected an error for invalid identifiers")
+	}
+	if os.Getenv("GISH_EXPORT_A") != "2" {
+		t.Errorf("valid arguments should still be set")
+	}
+
+	buf.Reset()
+	if err := builtinExport(testCmd(nil), testCtx(&buf)); err != nil || !bytes.Contains(buf.Bytes(), []byte("GISH_EXPORT_A=2\n")) {
+		t.Errorf("export with no args should list the environment: %v", err)
 	}
 }

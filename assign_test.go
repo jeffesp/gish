@@ -53,6 +53,20 @@ func TestTokenizeAssignments(t *testing.T) {
 	}
 }
 
+func TestTokenizeExportSubstNotSplit(t *testing.T) {
+	got := mustTokenize(t, "export A=$(x) $(y) B$(z)")
+	quoted := []bool{}
+	for _, tok := range got[1:] {
+		for _, s := range tok.Substs {
+			quoted = append(quoted, s.Quoted)
+		}
+	}
+	// Only the NAME=value argument is exempt from splitting.
+	if want := []bool{true, false, false}; !slices.Equal(quoted, want) {
+		t.Errorf("Quoted = %v, want %v", quoted, want)
+	}
+}
+
 func TestParseTokensAssignments(t *testing.T) {
 	exe, _, err := parseTokens(mustTokenize(t, "A=1 B=2 cmd x"), "A=1 B=2 cmd x")
 	if err != nil {
@@ -93,6 +107,8 @@ func TestExecLineAssignments(t *testing.T) {
 		{`GISH_ASSIGN_A="a  b" sh -c 'echo "[$GISH_ASSIGN_A]"'`, "[a  b]\n"},
 		{`GISH_ASSIGN_A=$GISH_ASSIGN_B-x sh -c 'echo $GISH_ASSIGN_A'`, "bee-x\n"},
 		{`GISH_ASSIGN_A='$GISH_ASSIGN_B' sh -c 'echo "$GISH_ASSIGN_A"'`, "$GISH_ASSIGN_B\n"},
+		{`GISH_ASSIGN_A=$(echo 'a  b') sh -c 'echo "[$GISH_ASSIGN_A]"'`, "[a  b]\n"},
+		{`GISH_ASSIGN_A="$(echo x)y" sh -c 'echo "[$GISH_ASSIGN_A]"'`, "[xy]\n"},
 		// Not in the shell afterwards.
 		{`GISH_ASSIGN_A=1 sh -c true; echo "[$GISH_ASSIGN_A]"`, "[]\n"},
 		// Each pipeline stage gets its own.
@@ -145,14 +161,14 @@ func TestExecLineAssignmentOnly(t *testing.T) {
 	defer os.Unsetenv("GISH_ASSIGN_E")
 	t.Setenv("GISH_ASSIGN_F", "f")
 
-	out, errOut := runLine(t, `GISH_ASSIGN_D=1 GISH_ASSIGN_E="x  $GISH_ASSIGN_F"`)
+	out, errOut := runLine(t, `GISH_ASSIGN_D=1 GISH_ASSIGN_E="x  $GISH_ASSIGN_F $(echo y)"`)
 	if out != "" || errOut != "" {
 		t.Errorf("out=%q err=%q", out, errOut)
 	}
 	if got := os.Getenv("GISH_ASSIGN_D"); got != "1" {
 		t.Errorf("GISH_ASSIGN_D = %q", got)
 	}
-	if got := os.Getenv("GISH_ASSIGN_E"); got != "x  f" {
+	if got := os.Getenv("GISH_ASSIGN_E"); got != "x  f y" {
 		t.Errorf("GISH_ASSIGN_E = %q", got)
 	}
 	if out, _ := runLine(t, "echo $GISH_ASSIGN_D"); out != "1\n" {
@@ -246,5 +262,15 @@ func TestBuiltinExport(t *testing.T) {
 	buf.Reset()
 	if err := builtinExport(testCmd(nil), testCtx(&buf)); err != nil || !bytes.Contains(buf.Bytes(), []byte("GISH_EXPORT_A=2\n")) {
 		t.Errorf("export with no args should list the environment: %v", err)
+	}
+}
+
+func TestExecLineExport(t *testing.T) {
+	historyFile = filepath.Join(t.TempDir(), "h")
+	defer os.Unsetenv("GISH_EXPORT_D")
+	defer os.Unsetenv("GISH_EXPORT_E")
+	out, errOut := runLine(t, `export GISH_EXPORT_D=$(echo 'a  b') GISH_EXPORT_E="q r"; echo "[$GISH_EXPORT_D] [$GISH_EXPORT_E]"`)
+	if out != "[a  b] [q r]\n" {
+		t.Errorf("out=%q err=%q", out, errOut)
 	}
 }

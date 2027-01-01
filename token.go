@@ -23,6 +23,7 @@ const (
 	TokenAnd                           // literal double amp: &&
 	TokenOr                            // literal double pipe: ||
 	TokenRedirect                      // redirection operator; Value is the canonical form (>, >>, 2>, 2>>, &>, &>>, <)
+	TokenAssign                        // NAME=value before a command, or alone; Value is the whole word
 )
 
 // Token is a single lexical unit of a command line.
@@ -108,7 +109,7 @@ func expandTildes(tokens []Token) []Token {
 }
 
 func expandToken(t Token) Token {
-	if t.Kind == TokenWord || t.Kind == TokenDoubleQuoted {
+	if t.Kind == TokenWord || t.Kind == TokenDoubleQuoted || t.Kind == TokenAssign {
 		return Token{Kind: t.Kind, Value: expandValue(t.Value, t.Escapes)}
 	}
 	return t
@@ -259,16 +260,37 @@ func tokenize(line string) ([]Token, error) {
 	inQuote := false
 	quoteChar := byte(0)
 	curKind := TokenWord
+	firstQuote := -1 // offset in cur where the word's first quote opened
 
 	// emit appends the token being built and resets the builder.
 	// escapes is reassigned rather than reset in place so the slice
 	// stored in the emitted token isn't aliased by later appends.
 	emit := func() {
 		if cur.Len() > 0 {
-			tokens = append(tokens, Token{Kind: curKind, Value: cur.String(), Escapes: escapes})
+			t := Token{Kind: curKind, Value: cur.String(), Escapes: escapes}
+			if t.Kind == TokenWord && isAssignment(t.Value, escapes, firstQuote) {
+				if _, ok := segmentCommand(tokens); !ok {
+					// No command word yet: a prefix assignment.
+					t.Kind = TokenAssign
+				}
+			}
+			tokens = append(tokens, t)
 		}
 		cur.Reset()
 		escapes = nil
+		curKind = TokenWord
+		firstQuote = -1
+	}
+
+	// toWord makes the token being built a plain word, as when quoted and
+	// unquoted text meet ('$a'b). Single-quoted text in a word is marked
+	// escaped so it stays literal through expansion.
+	toWord := func() {
+		if curKind == TokenSingleQuoted {
+			for k := 0; k < cur.Len(); k++ {
+				escapes = append(escapes, k)
+			}
+		}
 		curKind = TokenWord
 	}
 
@@ -281,17 +303,20 @@ func tokenize(line string) ([]Token, error) {
 			// a $variable.
 			if i+1 < len(line) {
 				i++
-				curKind = TokenWord
+				toWord()
 				cur.WriteByte(line[i])
 				escapes = append(escapes, cur.Len()-1)
 			} else {
 				// Trailing backslash at end of line: kept as a literal
 				// for now; this becomes line continuation once
 				// multi-line input exists.
-				curKind = TokenWord
+				toWord()
 				cur.WriteByte('\\')
 			}
 		case !inQuote && (ch == '\'' || ch == '"'):
+			if firstQuote < 0 {
+				firstQuote = cur.Len()
+			}
 			if cur.Len() == 0 {
 				if ch == '\'' {
 					curKind = TokenSingleQuoted
@@ -299,7 +324,7 @@ func tokenize(line string) ([]Token, error) {
 					curKind = TokenDoubleQuoted
 				}
 			} else {
-				curKind = TokenWord
+				toWord()
 			}
 			inQuote = true
 			quoteChar = ch
@@ -343,7 +368,9 @@ func tokenize(line string) ([]Token, error) {
 			tokens = append(tokens, Token{Kind: TokenBackground, Value: "&"})
 		default:
 			if !inQuote {
-				curKind = TokenWord
+				toWord()
+			} else if quoteChar == '\'' && curKind == TokenWord {
+				escapes = append(escapes, cur.Len())
 			}
 			cur.WriteByte(ch)
 		}
@@ -353,6 +380,53 @@ func tokenize(line string) ([]Token, error) {
 	}
 	emit()
 	return tokens, nil
+}
+
+// isAssignment reports whether a word is NAME=value, with NAME a valid
+// variable name ([A-Za-z_][A-Za-z0-9_]*) and neither it nor the '=' quoted
+// or escaped. firstQuote is the offset of the word's first quote, or -1.
+func isAssignment(value string, escapes []int, firstQuote int) bool {
+	eq := strings.IndexByte(value, '=')
+	if eq <= 0 || (firstQuote >= 0 && firstQuote <= eq) || !isName(value[:eq]) {
+		return false
+	}
+	for _, e := range escapes {
+		if e <= eq {
+			return false
+		}
+	}
+	return true
+}
+
+// isName reports whether s is a valid variable name.
+func isName(s string) bool {
+	if s == "" || '0' <= s[0] && s[0] <= '9' {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if !isAlphaNum(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// segmentCommand returns the command word of the last command in tokens:
+// the first token after the last pipe or list operator that isn't a prefix
+// assignment. ok is false if that command has no word yet.
+func segmentCommand(tokens []Token) (Token, bool) {
+	start := 0
+	for i, t := range tokens {
+		if isSegmentBoundary(t.Kind) {
+			start = i + 1
+		}
+	}
+	for _, t := range tokens[start:] {
+		if t.Kind != TokenAssign {
+			return t, true
+		}
+	}
+	return Token{}, false
 }
 
 func tokenValues(tokens []Token) []string {
@@ -378,7 +452,7 @@ func parseTokens(tokens []Token, line string) (Executable, bool, error) {
 	}
 
 	if len(indices) == 0 {
-		return &Command{Tokens: tokens, Line: line}, background, nil
+		return newCommand(tokens, line), background, nil
 	}
 
 	// make sure pipes are in valid places
@@ -398,10 +472,10 @@ func parseTokens(tokens []Token, line string) (Executable, bool, error) {
 	mergeErr := make([]bool, 0, len(indices))
 	prev := 0
 	for _, idx := range indices {
-		stages = append(stages, &Command{Tokens: tokens[prev:idx]})
+		stages = append(stages, newCommand(tokens[prev:idx], ""))
 		mergeErr = append(mergeErr, tokens[idx].Kind == TokenMergePipe)
 		prev = idx + 1
 	}
-	stages = append(stages, &Command{Tokens: tokens[prev:]})
+	stages = append(stages, newCommand(tokens[prev:], ""))
 	return &Pipeline{Stages: stages, MergeErr: mergeErr}, background, nil
 }

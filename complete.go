@@ -361,6 +361,10 @@ func segmentTokens(line string, w word) []Token {
 			segStart = i + 1
 		}
 	}
+	// Prefix assignments (FOO=1 git ...) come before the command.
+	for segStart < len(tokens) && tokens[segStart].Kind == TokenAssign {
+		segStart++
+	}
 	return tokens[segStart:]
 }
 

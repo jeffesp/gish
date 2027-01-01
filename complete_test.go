@@ -463,6 +463,10 @@ func TestCommandForWord(t *testing.T) {
 		{"p", 1, ""},
 		{"cat file.out | grep f", 22, "grep"},
 		{"cd  ", 4, "cd"},
+		{"FOO=1 cd p", 10, "cd"},
+		{"FOO=1 BAR=2 cd p", 16, "cd"},
+		{"FOO=1 p", 7, ""},
+		{"ls | FOO=1 cd p", 15, "cd"},
 	}
 	for _, c := range cases {
 		w := wordAtCursor(c.line, c.pos)

@@ -131,6 +131,24 @@ The lines join the way bash joins them: a backslash-newline is removed (outside 
 - Set `GISH_PS2` to change the continuation prompt, e.g. `set GISH_PS2 '... '` or `gish.env.set("GISH_PS2", "... ")` in `init.js`.
 - Piped input and scripts continue lines the same way, without the interactive editing.
 
+## Environment Assignments
+
+`NAME=value` words before a command set environment variables for that command only:
+
+```
+gish> API_KEY=mp-load-key-1 JOBS_KEY=local-jobs-key node scripts/load.mjs
+gish> PATH="$HOME/.nvm/versions/node/v24/bin:$PATH" ./scripts/provision.sh
+```
+
+- `NAME` is `[A-Za-z_][A-Za-z0-9_]*`. The value is expanded like other words (`$VAR`, quotes), but never split or globbed.
+- A `PATH` among them is also used to find the command itself.
+- Each command of a pipeline or list has its own: `A=1 cmd | B=2 other`.
+- An alias after them still expands: `FOO=1 ll`.
+- The command's own arguments are expanded before the assignments take effect, so `FOO=1 echo $FOO` prints the old `FOO`, as in bash.
+- Builtins and JS commands run inside gish, so for them the variables are set in gish's own environment while the command runs and then put back. In a pipeline, every builtin stage sees the assignments of all builtin stages (external stages only see their own).
+- A quoted or escaped name or `=` (`'FOO=bar'`, `FOO\=bar`), or a word after the command name (`cmd FOO=bar`), is an ordinary word.
+- Not supported: `~` expansion after `=` or `:` in the value, arrays, and `+=`.
+
 ## Redirection
 
 Send a command's streams to files, or read its input from one:
